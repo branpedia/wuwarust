@@ -36,6 +36,15 @@ fn render(el: ElementRef, q: &str, out: &mut String) {
     let v = el.value();
     let name = v.name();
     let has = |c: &str| v.classes().any(|x| x == c);
+    if name == "button" {
+        let t: String = el.text().collect();
+        let t = t.trim();
+        let low = t.to_lowercase();
+        if !v.attr("style").unwrap_or_default().contains("display: none") && (low == "kedaluwarsa" || low == "expired") {
+            out.push_str(&format!("<span class=\"kd\">{}</span>", esc(t)));
+        }
+        return;
+    }
     if matches!(name, "nav" | "footer" | "script" | "style" | "svg" | "button" | "input" | "select" | "label" | "iframe")
         || ["list-modal", "slider-target", "filters", "pagination", "swap", "paneltoggle", "types"].iter().any(|c| has(c))
         || (!q.is_empty() && card(el) && !matches(el, q))
@@ -56,7 +65,7 @@ fn render(el: ElementRef, q: &str, out: &mut String) {
         return;
     }
     let fold = has("skill-details");
-    let tag = if fold { "details" } else { name };
+    let tag = if fold || has("sections") { "details" } else if has("sec-name") { "summary" } else { name };
     out.push_str(&format!("<{tag}"));
     if let Some(c) = v.attr("class") {
         out.push_str(&format!(" class=\"{}\"", esc(c)));
@@ -182,7 +191,7 @@ fn shell(path: &str, q: &str, body: &str) -> String {
     } else {
         String::new()
     };
-    format!("<!doctype html><html lang=\"id\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Database Wuthering Waves</title><link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;700&amp;display=swap\"><style>{}</style><nav>{nav}</nav><main>{search}{body}</main><footer>Data dan gambar dari wuthering.gg. Tidak berafiliasi dengan Kuro Games.</footer></html>", include_str!("style.css"))
+    format!("<!doctype html><html lang=\"id\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Database Wuthering Waves</title><link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;700&amp;display=swap\"><style>{}</style><nav>{nav}</nav><main>{search}{body}</main><footer>Data dan gambar dari wuthering.gg. Tidak berafiliasi dengan Kuro Games.</footer><script>{}</script></html>", include_str!("style.css"), include_str!("app.js"))
 }
 
 async fn handler(req: Request) -> Result<Response<ResponseBody>, Error> {
@@ -193,6 +202,10 @@ async fn handler(req: Request) -> Result<Response<ResponseBody>, Error> {
     let page = param("page").parse().unwrap_or(1);
     let body = if !valid(&path) {
         Err("Halaman tidak dikenal".to_string())
+    } else if path == "map" {
+        Ok("<h1>Peta</h1><div id=\"map\">Memuat peta...</div>".to_string())
+    } else if path == "builder" {
+        Ok("<h1>Builder</h1><div id=\"builder\">Memuat karakter...</div>".to_string())
     } else {
         let client = reqwest::Client::builder().user_agent("Mozilla/5.0").timeout(std::time::Duration::from_secs(8)).build()?;
         if path == "items" || path.starts_with("items/") {
