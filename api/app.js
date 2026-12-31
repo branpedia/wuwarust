@@ -49,42 +49,76 @@ if (page === 'builder') {
     if (!res.ok) throw new Error(res.status);
     return new DOMParser().parseFromString(await res.text(), 'text/html');
   };
-  const fields = [['atk', 'ATK karakter'], ['weapon', 'ATK senjata'], ['pct', 'Bonus ATK %'], ['flat', 'ATK tambahan'], ['rate', 'Crit. Rate %'], ['dmg', 'Crit. DMG %']];
-  const inputs = {};
-  const title = el('h2', { textContent: 'Pilih karakter' });
-  const result = el('div', { className: 'prop' });
-  const num = k => Number(inputs[k].value) || 0;
-  const calc = () => {
-    const atk = (num('atk') + num('weapon')) * (1 + num('pct') / 100) + num('flat');
-    const avg = atk * (1 + Math.min(num('rate'), 100) / 100 * (num('dmg') / 100 - 1));
-    result.textContent = `Total ATK ${Math.round(atk)}, rata-rata dengan crit ${Math.round(avg)}`;
+  const curve = (lv, low) => {
+    if (low !== undefined) return low + (1 - low) * (lv - 1) / 89;
+    return lv <= 39 ? 0.08 + (lv - 1) / 38 * 0.3095 : 0.3895 + (lv - 39) / 51 * 0.6105;
   };
-  const form = el('div', { className: 'calc', hidden: true }, ...fields.map(([k, label]) => {
-    inputs[k] = el('input', { type: 'number', min: 0, step: 'any', oninput: calc });
-    return el('label', {}, label, inputs[k]);
-  }), result);
-  const pick = async (href, name) => {
-    title.textContent = `Memuat ${name}...`;
-    title.scrollIntoView();
-    const stats = {};
-    let note = '';
+  const slider = onChange => {
+    const range = el('input', { type: 'range', min: 1, max: 90, value: 90 });
+    const out = el('b', { textContent: '90' });
+    const set = v => {
+      range.value = v;
+      out.textContent = range.value;
+      onChange();
+    };
+    range.oninput = () => set(range.value);
+    const step = (text, d) => el('button', { type: 'button', textContent: text, ariaLabel: d < 0 ? 'Turunkan level' : 'Naikkan level', onclick: () => set(Number(range.value) + d) });
+    const node = el('div', { className: 'lvl' }, el('div', {}, 'Level ', out), step('−', -1), range, step('+', 1));
+    return { node, set, value: () => Number(range.value) };
+  };
+  const view = el('div', {}, el('h2', { textContent: 'Pilih karakter' }));
+  const pick = async (href, name, portrait) => {
+    view.replaceChildren(el('h2', { textContent: `Memuat ${name}...` }));
+    view.scrollIntoView();
+    let doc;
     try {
-      const doc = await load(href);
-      doc.querySelectorAll('.stats .item').forEach(i => {
-        const key = i.querySelector('.text')?.textContent.trim();
-        if (key && !(key in stats)) stats[key] = parseFloat(i.querySelector('.value')?.textContent);
-      });
-      if (!stats.ATK) note = ' (stat tidak ditemukan, isi manual)';
+      doc = await load(href);
     } catch {
-      note = ' (gagal memuat, isi manual)';
+      view.replaceChildren(el('h2', { textContent: `${name} gagal dimuat, coba lagi` }));
+      return;
     }
-    title.textContent = name + note;
-    Object.assign(inputs.atk, { value: stats.ATK || 0 });
-    inputs.weapon.value = inputs.pct.value = inputs.flat.value = 0;
-    inputs.rate.value = stats['Crit. Rate'] || 5;
-    inputs.dmg.value = stats['Crit. DMG'] || 150;
-    form.hidden = false;
-    calc();
+    const read = i => [i.querySelector('.text')?.textContent.trim(), i.querySelector('.value')?.textContent.trim() || ''];
+    const base = {};
+    doc.querySelectorAll('.stats .item').forEach(i => {
+      if (i.closest('.weapon-info')) return;
+      const [key, value] = read(i);
+      if (key && !(key in base)) base[key] = parseFloat(value);
+    });
+    if (!base.ATK) {
+      view.replaceChildren(el('h2', { textContent: `Stat ${name} belum tersedia` }));
+      return;
+    }
+    const weapon = doc.querySelector('.weapon-info');
+    const wstats = weapon ? [...weapon.querySelectorAll('.stats .item')].map(read) : [];
+    const list = el('div', { className: 'stats' });
+    const wlist = el('div', { className: 'stats' });
+    const row = (k, v) => el('div', { className: 'item' }, el('div', { className: 'text', textContent: k }), el('div', { className: 'value', textContent: v }));
+    let charLv, weaponLv;
+    const update = () => {
+      if (!charLv || !weaponLv) return;
+      const c = curve(charLv.value());
+      const total = { HP: (base.HP || 0) * c, ATK: base.ATK * c, DEF: (base.DEF || 0) * c, 'Crit. Rate': base['Crit. Rate'] || 5, 'Crit. DMG': base['Crit. DMG'] || 150, 'Energy Regen': base['Energy Regen'] || 100 };
+      const bonus = {};
+      wlist.replaceChildren(...wstats.map(([key, value], n) => {
+        const percent = value.includes('%');
+        const num = parseFloat(value) * (n === 0 ? curve(weaponLv.value()) : curve(weaponLv.value(), 0.22));
+        if (n === 0) total.ATK += num;
+        else if (percent && ['HP', 'ATK', 'DEF'].includes(key.replace('%', ''))) bonus[key.replace('%', '')] = num;
+        else if (key in total) total[key] += num;
+        return row(key, percent ? num.toFixed(1) + '%' : Math.floor(num));
+      }));
+      for (const k in bonus) total[k] *= 1 + bonus[k] / 100;
+      list.replaceChildren(...Object.entries(total).map(([k, v], n) => row(k, n < 3 ? Math.floor(v) : v.toFixed(1) + '%')));
+    };
+    charLv = slider(update);
+    weaponLv = slider(update);
+    const parts = [el('div', { className: 'prop' }, ...(portrait ? [portrait.cloneNode()] : []), el('h3', { textContent: name })), charLv.node, list];
+    if (weapon) {
+      const img = [...weapon.querySelectorAll('img')].find(i => !i.closest('.swap'));
+      parts.push(el('div', { className: 'weapon-info' }, el('h3', { textContent: weapon.querySelector('.name')?.textContent || 'Senjata' }), ...(img ? [img.cloneNode()] : []), weaponLv.node, wlist));
+    }
+    view.replaceChildren(...parts);
+    update();
   };
   load('/characters').then(doc => {
     const grid = doc.querySelector('.cha-grid');
@@ -92,10 +126,9 @@ if (page === 'builder') {
     grid.querySelectorAll('a').forEach(a => {
       a.onclick = e => {
         e.preventDefault();
-        pick(a.getAttribute('href'), a.querySelector('.name')?.textContent || '');
+        pick(a.getAttribute('href'), a.querySelector('.name')?.textContent || '', a.querySelector('.portrait img'));
       };
     });
-    box.textContent = '';
-    box.append(title, form, grid);
+    box.replaceChildren(view, grid);
   }).catch(() => { box.textContent = 'Daftar karakter gagal dimuat. Coba muat ulang halaman.'; });
 }
